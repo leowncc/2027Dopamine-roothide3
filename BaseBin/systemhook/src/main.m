@@ -1965,7 +1965,7 @@ __attribute__((constructor)) static void initializer(void)
 		//return;
 		
 		gFullyDebugged = true;
-		if (jbclient_process_checkinnew(&JB_RootPath, &JB_BootUUID, &JB_SandboxExtensions, &gFullyDebugged) == 0) 
+		if (jbclient_process_checkinnew(&JB_RootPath, &JB_BootUUID, &JB_SandboxExtensions, &gFullyDebugged, NULL) == 0) 
 		{
 			//consume_tokenized_sandbox_extensions(JB_SandboxExtensions);
 		}
