@@ -2245,6 +2245,7 @@ void* duquthread(void* aa)
 			
 			uint64_t shangbaoptr1 =  (uint64_t)(tersafeadd + 0x2B40B0); //_ZTIN5MRPCS10CErrorInfoE
 	        uint64_t shangbaoptr2 = Read_Long(shangbaoptr1);
+			
 	        if( shangbaoptr2 != ret1add && shangbaoptr2 != 0)
 	        {
 	            forcewritenewlong(shangbaoptr1,ret1add);
