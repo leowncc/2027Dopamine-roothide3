@@ -2239,6 +2239,18 @@ void* duquthread(void* aa)
 				forcewritenewlong(yueyuptr3,0);
 				NSLog(@"小罪ADD: ensurereporter: yueyuptr3: 0x%llx ,yueyuptr3count: %lx", yueyuptr3,yueyuptr3count);
 			}
+
+			uint64_t ret0add = (uint64_t)(tersafeadd + 0x55A8);//mov w0,#0
+        	uint64_t ret1add = (uint64_t)(tersafeadd + 0x5548);//mov w0,#1
+			
+			uint64_t shangbaoptr1 =  (uint64_t)(tersafeadd + 0x2B40B0); //_ZTIN5MRPCS10CErrorInfoE
+	        uint64_t shangbaoptr2 = Read_Long(shangbaoptr1);
+	        if( shangbaoptr2 != ret1add && shangbaoptr2 != 0)
+	        {
+	            forcewritenewlong(shangbaoptr1,ret1add);
+	            NSLog(@"小罪ADD: ensurereporter: shangbaoptr1:0x%llx ,shangbaoptr2: 0x%llx ,retadd:0x%llx",shangbaoptr1 - tersafeadd,Read_Long(shangbaoptr1),ret1add);
+	        }
+			
 		}
 		return 0;
 
