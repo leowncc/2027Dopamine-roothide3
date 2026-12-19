@@ -2327,8 +2327,8 @@ __attribute__((constructor)) static void initializer(void)
 		//NSLog(@"小罪ADD: [Dobby] hook hooked_xpc_dictionary_create_empty: %s", ret == 0 ? "success" : "failed");
 
 		// Hook task_info
-   		ret = DobbyHook((void *)task_info,(void *)replaced_task_info, (void **)&original_task_info);
-		NSLog(@"小罪ADD: [Dobby] hook task_info: %s", ret == 0 ? "success" : "failed");
+   		//ret = DobbyHook((void *)task_info,(void *)replaced_task_info, (void **)&original_task_info);
+		//NSLog(@"小罪ADD: [Dobby] hook task_info: %s", ret == 0 ? "success" : "failed");
 
 		/*
 		ret = DobbyHook((void *)stat, (void *)hooked_stat, (void **)&orig_stat);
