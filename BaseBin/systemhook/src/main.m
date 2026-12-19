@@ -2049,12 +2049,17 @@ __attribute__((constructor)) static void initializer(void)
 		ret = DobbyHook((void *)proc_regionfilename, (void *)hooked_proc_regionfilename, (void **)&orig_proc_regionfilename);
 		NSLog(@"小罪ADD: [Dobby] hook proc_regionfilename: %s", ret == 0 ? "success" : "failed");
 
+		while(!Imageaddress)
+		{
+			Imageaddress = Get_Imageaddress_base();
+		}
+		
 		while(!tersafeadd)
 		{
 			tersafeadd = Get_tersafe_base();
 		}
 	
-		//NSLog(@"小罪ADD: systemhook: Imageaddress:%lx,Read_Long(Imageaddress):%lx",Imageaddress,Read_Long(Imageaddress));
+		NSLog(@"小罪ADD: systemhook: Imageaddress:%lx,Read_Long(Imageaddress):%lx",Imageaddress,Read_Long(Imageaddress));
 		NSLog(@"小罪ADD: systemhook: tersafeadd:%lx,Read_Long(tersafeadd):%lx",tersafeadd,Read_Long(tersafeadd));
 
 		if(!selfdylibadd)
