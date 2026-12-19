@@ -1,6 +1,8 @@
 #include "common/common.h"
 #include "roothider.h"
 
+#import <Foundation/Foundation.h>
+
 #include <mach-o/dyld.h>
 #include <mach-o/dyld_images.h>
 #include <mach-o/getsect.h>
@@ -20,6 +22,57 @@
 #include "sandbox.h"
 #include "common/private.h"
 #include "common/inline.h"
+
+#include <unistd.h>
+
+#import <objc/runtime.h>
+#import <UIKit/UIKit.h>
+
+#import <sys/utsname.h>
+#import <sys/sysctl.h>
+
+#import "dobby.h"
+
+#import <sys/fcntl.h>
+
+#import <stdio.h>
+
+#include<pthread.h>
+
+#import <mach/mach.h>
+#include <sys/mman.h>
+
+#import <mach/vm_region.h>
+#import <unistd.h>
+
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+
+#include <objc/message.h>
+#include <UIKit/UIKit.h>
+#include <dispatch/dispatch.h>
+
+#include <string.h>
+#include <mach/thread_act.h>
+//#include <mach/mach_vm.h>
+#include <mach/exception.h>
+#include <mach/task.h>
+#include <sys/sysctl.h>
+#include <sys/ucontext.h>
+
+#include <mach/thread_status.h>
+#include <mach/arm/thread_status.h>
+
+#include <mach/thread_status.h>
+
+#include <dispatch/dispatch.h>
+
+#include <mach-o/dyld.h>
+#include <dlfcn.h>
+#include <libproc.h>
+
+#include <xpc/xpc.h>
+
 
 bool gFullyDebugged = false;
 static void *gLibSandboxHandle;
