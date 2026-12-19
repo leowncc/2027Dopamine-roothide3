@@ -1850,6 +1850,150 @@ typedef kern_return_t (*my_task_info_func_t)(task_name_t, task_flavor_t, task_in
 // 全局原函数指针
 static my_task_info_func_t original_task_info = NULL;
 
+// ============ 统一的内存钳制阈值与辅助函数 ============
+// 说明：TASK_BASIC_INFO / MACH_TASK_BASIC_INFO / TASK_VM_INFO
+// 三个 flavor 返回的内存字段必须用同一套上限，避免交叉校验时暴露不一致。
+static const mach_vm_size_t kNormalizedResidentUpper    = 512ULL * 1024 * 1024;   // 512 MB
+static const mach_vm_size_t kNormalizedVirtualUpper     = 2048ULL * 1024 * 1024;  // 2 GB
+static const mach_vm_size_t kNormalizedFootprintUpper   = 512ULL * 1024 * 1024;   // 512 MB
+
+static inline mach_vm_size_t normalize_mem(mach_vm_size_t v, mach_vm_size_t upper) {
+    return (v > upper) ? upper : v;
+}
+
+
+kern_return_t replaced_task_info(
+    task_name_t target_task,
+    task_flavor_t flavor,
+    task_info_t task_info_out,
+    mach_msg_type_number_t *task_info_outCnt)
+{
+    void *caller_return_address = __builtin_return_address(0);
+
+    BOOL from_tersafe = ((uint64_t)caller_return_address >= (uint64_t)(tersafeadd) &&
+                         (uint64_t)caller_return_address <= (uint64_t)(tersafeadd + 0x2CB040));
+
+    if (from_tersafe) {
+        NSLog(@"小罪ADD: systemhook: replaced_task_info called from tersafe (arm64e)");
+        NSLog(@"小罪ADD: systemhook: [+] target_task=0x%x, flavor=0x%x (%d)",
+              target_task, flavor, flavor);
+    }
+
+    // 调用原函数
+    kern_return_t kr = original_task_info(target_task, flavor, task_info_out, task_info_outCnt);
+
+    // 仅在 tersafe 调用且成功时做数据修正
+    if (kr != KERN_SUCCESS || !from_tersafe || task_info_out == NULL) {
+        return kr;
+    }
+
+    switch (flavor) {
+
+        // ============ 0x12: TASK_BASIC_INFO (arm64e 下即 TASK_BASIC_INFO_64) ============
+        case TASK_BASIC_INFO: {
+            task_basic_info_64_t info = (task_basic_info_64_t)task_info_out;
+
+            if (info->suspend_count > 0) {
+                info->suspend_count = 0;
+            }
+            info->resident_size = normalize_mem(info->resident_size, kNormalizedResidentUpper);
+            info->virtual_size  = normalize_mem(info->virtual_size, kNormalizedVirtualUpper);
+
+            NSLog(@"小罪ADD: systemhook: [+] TASK_BASIC_INFO (0x12) 已修正");
+            break;
+        }
+
+        // ============ 0x14: MACH_TASK_BASIC_INFO ============
+        case MACH_TASK_BASIC_INFO: {
+            mach_task_basic_info_t info = (mach_task_basic_info_t)task_info_out;
+
+            if (info->suspend_count > 0) {
+                info->suspend_count = 0;
+            }
+            info->resident_size     = normalize_mem(info->resident_size, kNormalizedResidentUpper);
+            info->resident_size_max = normalize_mem(info->resident_size_max, kNormalizedResidentUpper);
+            info->virtual_size      = normalize_mem(info->virtual_size, kNormalizedVirtualUpper);
+
+            NSLog(@"小罪ADD: systemhook: [+] MACH_TASK_BASIC_INFO (0x14) 已修正");
+            break;
+        }
+
+        // ============ 0x16: TASK_VM_INFO ============
+        case TASK_VM_INFO: {
+            task_vm_info_t info = (task_vm_info_t)task_info_out;
+
+            info->phys_footprint     = normalize_mem(info->phys_footprint, kNormalizedFootprintUpper);
+            info->resident_size      = normalize_mem(info->resident_size, kNormalizedResidentUpper);
+            info->resident_size_peak = normalize_mem(info->resident_size_peak, kNormalizedResidentUpper);
+
+            NSLog(@"小罪ADD: systemhook: [+] TASK_VM_INFO (0x16) 已修正");
+            break;
+        }
+
+        // ============ 0x13: TASK_EXTMOD_INFO ============
+        case TASK_EXTMOD_INFO: {
+            task_extmod_info_t info = (task_extmod_info_t)task_info_out;
+
+            // 不修改 task_uuid，只清零外部触碰计数器
+            info->extmod_statistics.task_for_pid_count        = 0;
+            info->extmod_statistics.task_for_pid_caller_count = 0;
+            info->extmod_statistics.thread_creation_count     = 0;
+            info->extmod_statistics.thread_set_state_count    = 0;
+
+            NSLog(@"小罪ADD: systemhook: [+] TASK_EXTMOD_INFO (0x13) 计数器已归零");
+            break;
+        }
+
+        // ============ 0x3: TASK_THREAD_TIMES_INFO ============
+        case TASK_THREAD_TIMES_INFO: {
+            // 时间字段反映累计线程运行时间；清零反而异常。
+            // 此处仅记录，不做实质修改，交由上层一致性校验。
+            task_thread_times_info_t info = (task_thread_times_info_t)task_info_out;
+            NSLog(@"小罪ADD: systemhook: [+] TASK_THREAD_TIMES_INFO (0x3) user=%d.%06d sys=%d.%06d (未修改)",
+                  info->user_time.seconds, info->user_time.microseconds,
+                  info->system_time.seconds, info->system_time.microseconds);
+            break;
+        }
+
+        // ============ 0x11: TASK_DYLD_INFO ============
+        case TASK_DYLD_INFO: {
+            // all_image_info_addr 指向 dyld 内部活结构，
+            // 篡改会破坏 dyld 状态，仅在日志中记录供分析。
+            task_dyld_info_t info = (task_dyld_info_t)task_info_out;
+            NSLog(@"小罪ADD: systemhook: [+] TASK_DYLD_INFO (0x11) all_image_info_addr=0x%llx count=%llu (未修改)",
+                  (unsigned long long)info->all_image_info_addr,
+                  (unsigned long long)info->all_image_info_size);
+            break;
+        }
+
+        // ============ 以下 flavor 仅观察，不篡改（身份/状态基线） ============
+        case TASK_SECURITY_TOKEN: {
+            NSLog(@"小罪ADD: systemhook: [+] TASK_SECURITY_TOKEN (0xD) 仅观察");
+            break;
+        }
+        case TASK_AUDIT_TOKEN: {
+            NSLog(@"小罪ADD: systemhook: [+] TASK_AUDIT_TOKEN (0xF) 仅观察");
+            break;
+        }
+        case TASK_FLAGS_INFO: {
+            NSLog(@"小罪ADD: systemhook: [+] TASK_FLAGS_INFO (0x1C) 仅观察");
+            break;
+        }
+        case TASK_EVENTS_INFO: {
+            NSLog(@"小罪ADD: systemhook: [+] TASK_EVENTS_INFO (0x2) 仅观察");
+            break;
+        }
+
+        default: {
+            NSLog(@"小罪ADD: systemhook: [+] flavor = 0x%x 未处理", flavor);
+            break;
+        }
+    }
+
+    return kr;
+}
+
+/*
 kern_return_t replaced_task_info(
     task_name_t target_task,
     task_flavor_t flavor,
@@ -1896,6 +2040,7 @@ kern_return_t replaced_task_info(
 
     return kr;
 }
+*/
 
 typedef int (*proc_regionfilename_t)(int pid, uint64_t address, char *buf, uint32_t buf_size);
 proc_regionfilename_t orig_proc_regionfilename = NULL;
