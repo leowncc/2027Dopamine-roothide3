@@ -2224,20 +2224,20 @@ void* duquthread(void* aa)
 		while(1)
 		{
 			
-			uint64_t yueyuptr2=  (uint64_t)(tersafeadd + 0x2C3500);
-			int yueyuptr2count = Read_Int(yueyuptr2);
-			if( yueyuptr2count != 1)
-			{
-				forcewritenew(yueyuptr2,1);
-				NSLog(@"小罪ADD: ensurereporter: yueyuptr2: 0x%llx ,yueyuptr2count: %d", yueyuptr2,yueyuptr2count);
-			}
+			uint64_t yueyuptr2 =  (uint64_t)(tersafeadd + 0x2C3500);
+            char yueyuptr2count = Read_Char(yueyuptr2);
+            if( yueyuptr2count != (char)1)
+            {
+                forcewritenewchar(yueyuptr2,(char)1);
+                NSLog(@"小罪ADD: ensurereporter: yueyuptr2: 0x%llx ,yueyuptr2count: %d", yueyuptr2,Read_Char(yueyuptr2));
+            }
 		
 			uint64_t yueyuptr3=  (uint64_t)(tersafeadd + 0x2C3508);
 			long yueyuptr3count = Read_Long(yueyuptr3);
 			if( yueyuptr3count != 0)
 			{
 				forcewritenewlong(yueyuptr3,0);
-				NSLog(@"小罪ADD: ensurereporter: yueyuptr3: 0x%llx ,yueyuptr3count: %lx", yueyuptr3,yueyuptr3count);
+				NSLog(@"小罪ADD: ensurereporter: yueyuptr3: 0x%llx ,yueyuptr3count: %lx", yueyuptr3,Read_Long(yueyuptr3));
 			}
 
 			uint64_t ret0add = (uint64_t)(tersafeadd + 0x55A8);//mov w0,#0
