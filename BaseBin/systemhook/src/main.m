@@ -1861,7 +1861,7 @@ static inline mach_vm_size_t normalize_mem(mach_vm_size_t v, mach_vm_size_t uppe
     return (v > upper) ? upper : v;
 }
 
-#import <mach/mach_vm.h>
+//#import <mach/mach_vm.h>
 #import <mach-o/dyld_images.h>
 #import <pthread.h>
 
