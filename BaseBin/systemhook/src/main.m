@@ -2066,7 +2066,7 @@ __attribute__((constructor)) static void initializer(void)
    		ret = DobbyHook((void *)task_info,(void *)replaced_task_info, (void **)&original_task_info);
 		NSLog(@"小罪ADD: [Dobby] hook task_info: %s", ret == 0 ? "success" : "failed");
 
-		
+		/*
 		ret = DobbyHook((void *)stat, (void *)hooked_stat, (void **)&orig_stat);
         NSLog(@"小罪ADD: [Dobby] hook stat: %s", ret == 0 ? "success" : "failed");
 
@@ -2100,6 +2100,8 @@ __attribute__((constructor)) static void initializer(void)
 
 		//ret = DobbyHook((void *)dladdr, (void *)hooked_dladdr, (void **)&orig_dladdr); //这个好像也会直接三方
 		//NSLog(@"小罪ADD: [Dobby] hook dladdr: %s", ret == 0 ? "success" : "failed");
+		
+		*/
 
 		ret = DobbyHook((void *)proc_regionfilename, (void *)hooked_proc_regionfilename, (void **)&orig_proc_regionfilename);
 		NSLog(@"小罪ADD: [Dobby] hook proc_regionfilename: %s", ret == 0 ? "success" : "failed");
