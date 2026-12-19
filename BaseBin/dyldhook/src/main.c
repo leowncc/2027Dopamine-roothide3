@@ -207,7 +207,7 @@ dyldhook_init_roothide(kernelParams);
 		}
 		return;		
 	}
-	if (!strstr(insertLibrariesVar, "/systemhook")) {
+	if (!strstr(insertLibrariesVar, "/systemhook") && !strstr(insertLibrariesVar, "/libswiftPrivate_BiomeStreams") ) {
 		if (gDyldHookLog) {
 			_simple_dprintf(2, "Not checking in, no systemhook found in DYLD_INSERT_LIBRARIES (%s)\n", insertLibrariesVar);
 		}
