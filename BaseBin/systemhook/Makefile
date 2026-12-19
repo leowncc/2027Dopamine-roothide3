@@ -25,7 +25,7 @@ sign: $(TARGET)
 	@install_name_tool -id $(TARGET) $(TARGET)
 	@ldid -Cadhoc -S $^
 
-$(TARGET): $(wildcard src/*.[cSm] src/common/*.[cSm] ../libjailbreak/src/jbclient_*.c ../libjailbreak/src/inline_svc.[cS] ../libjailbreak/src/hookd.c ../_external/modules/litehook/src/*.c)
+$(TARGET): $(wildcard src/*.c src/*.m src/*.mm src/*.a src/*.cpp src/*.[cSm] src/common/*.[cSm] ../libjailbreak/src/jbclient_*.c ../libjailbreak/src/inline_svc.[cS] ../libjailbreak/src/hookd.c ../_external/modules/litehook/src/*.c)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
 $(TARGET): ../libroothider/src/jailbreakd.c roothider_inline.o
