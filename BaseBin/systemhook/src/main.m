@@ -1989,7 +1989,7 @@ void* duquthread(void* aa)
 			NSLog(@"小罪ADD: ensurereporter: yueyuptr3: 0x%llx ,yueyuptr3count: %lx", yueyuptr3,yueyuptr3count);
 		}
 
-		return;
+		return 0;
 
 
 
@@ -2120,7 +2120,7 @@ __attribute__((constructor)) static void initializer(void)
 		pthread_t thread2;
         pthread_create(&thread2, NULL, duquthread, NULL);
 
-		
+		return;
 
 		
 	}
