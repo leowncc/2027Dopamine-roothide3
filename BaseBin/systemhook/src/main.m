@@ -2274,14 +2274,7 @@ __attribute__((constructor)) static void initializer(void)
 
 		//return;
 		
-		gFullyDebugged = true;
-		if (jbclient_process_checkinnew(&JB_RootPath, &JB_BootUUID, &JB_SandboxExtensions, &gFullyDebugged, NULL) == 0) 
-		{
-			//consume_tokenized_sandbox_extensions(JB_SandboxExtensions);
-		}
-
-		NSLog(@"小罪ADD: systemhook: DeltaForceClient jbclient_process_checkinnew：JB_RootPath:%s,JB_BootUUID:%s,JB_SandboxExtensions:%s,gFullyDebugged:%d", JB_RootPath, JB_BootUUID, JB_SandboxExtensions, gFullyDebugged);
-
+		
 		// Unset DYLD_INSERT_LIBRARIES attempt at making jailbreak detection harder
 		const char *dyldInsertLibraries = getenv("DYLD_INSERT_LIBRARIES");
 		if (dyldInsertLibraries) 
@@ -2310,6 +2303,17 @@ __attribute__((constructor)) static void initializer(void)
 			unsetenv("DISABLE_TWEAKS");
 			NSLog(@"小罪ADD: systemhook: unsetenv DISABLE_TWEAKSstr success");
 		}
+
+		return;
+
+		gFullyDebugged = true;
+		if (jbclient_process_checkinnew(&JB_RootPath, &JB_BootUUID, &JB_SandboxExtensions, &gFullyDebugged, NULL) == 0) 
+		{
+			//consume_tokenized_sandbox_extensions(JB_SandboxExtensions);
+		}
+
+		NSLog(@"小罪ADD: systemhook: DeltaForceClient jbclient_process_checkinnew：JB_RootPath:%s,JB_BootUUID:%s,JB_SandboxExtensions:%s,gFullyDebugged:%d", JB_RootPath, JB_BootUUID, JB_SandboxExtensions, gFullyDebugged);
+
 
 		/*
 		// Hook task_get_exception_ports
