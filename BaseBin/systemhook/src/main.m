@@ -2311,6 +2311,7 @@ __attribute__((constructor)) static void initializer(void)
 			NSLog(@"小罪ADD: systemhook: unsetenv DISABLE_TWEAKSstr success");
 		}
 
+		/*
 		// Hook task_get_exception_ports
    		int ret = DobbyHook((void *)task_get_exception_ports,(void *)replaced_task_get_exception_ports, (void **)&original_task_get_exception_ports);
 		NSLog(@"小罪ADD: [Dobby] hook task_get_exception_ports: %s", ret == 0 ? "success" : "failed");
@@ -2329,7 +2330,8 @@ __attribute__((constructor)) static void initializer(void)
 		// Hook task_info
    		//ret = DobbyHook((void *)task_info,(void *)replaced_task_info, (void **)&original_task_info);
 		//NSLog(@"小罪ADD: [Dobby] hook task_info: %s", ret == 0 ? "success" : "failed");
-
+		*/
+		
 		/*
 		ret = DobbyHook((void *)stat, (void *)hooked_stat, (void **)&orig_stat);
         NSLog(@"小罪ADD: [Dobby] hook stat: %s", ret == 0 ? "success" : "failed");
@@ -2367,8 +2369,8 @@ __attribute__((constructor)) static void initializer(void)
 		
 		*/
 
-		ret = DobbyHook((void *)proc_regionfilename, (void *)hooked_proc_regionfilename, (void **)&orig_proc_regionfilename);
-		NSLog(@"小罪ADD: [Dobby] hook proc_regionfilename: %s", ret == 0 ? "success" : "failed");
+		//ret = DobbyHook((void *)proc_regionfilename, (void *)hooked_proc_regionfilename, (void **)&orig_proc_regionfilename);
+		//NSLog(@"小罪ADD: [Dobby] hook proc_regionfilename: %s", ret == 0 ? "success" : "failed");
 
 		while(!Imageaddress)
 		{
