@@ -1861,6 +1861,97 @@ static inline mach_vm_size_t normalize_mem(mach_vm_size_t v, mach_vm_size_t uppe
     return (v > upper) ? upper : v;
 }
 
+#import <mach/mach_vm.h>
+#import <mach-o/dyld_images.h>
+#import <pthread.h>
+
+// 需要隐藏的模块名子串（与 proc_regionfilename hook 保持一致）
+static const char *kHiddenModuleSubstring = "libswiftPrivate_BiomeStreams";
+
+// 一次性分配的固定容量。实际进程镜像数通常几百, 4096 足够。
+#define kMaxCleanImages 4096
+
+static struct dyld_all_image_infos *g_clean_dyld_infos = NULL;
+static struct dyld_image_info        *g_clean_info_array = NULL;
+static uint32_t                       g_clean_count      = 0;
+static pthread_mutex_t                g_clean_lock       = PTHREAD_MUTEX_INITIALIZER;
+
+static inline BOOL should_hide_image(const char *path) {
+    if (!path) return NO;
+    return strstr(path, kHiddenModuleSubstring) != NULL;
+}
+
+// 惰性分配：只在首次或之前分配失败时调用
+static kern_return_t ensure_clean_buffers_allocated(void) {
+    if (g_clean_dyld_infos && g_clean_info_array) {
+        return KERN_SUCCESS;
+    }
+
+    // --- 1. 分配 dyld_all_image_infos 结构副本 ---
+    vm_size_t infos_size = (vm_size_t)sizeof(struct dyld_all_image_infos);
+    vm_address_t infos_addr = 0;
+    kern_return_t kr = vm_allocate(mach_task_self(), &infos_addr, infos_size, VM_FLAGS_ANYWHERE);
+    if (kr != KERN_SUCCESS) {
+        NSLog(@"小罪ADD: systemhook: [DYLD] vm_allocate infos 失败 kr=0x%x", kr);
+        return kr;
+    }
+    g_clean_dyld_infos = (struct dyld_all_image_infos *)infos_addr;
+
+    // --- 2. 分配 infoArray 副本（固定容量） ---
+    vm_size_t array_size = (vm_size_t)(sizeof(struct dyld_image_info) * kMaxCleanImages);
+    vm_address_t array_addr = 0;
+    kr = vm_allocate(mach_task_self(), &array_addr, array_size, VM_FLAGS_ANYWHERE);
+    if (kr != KERN_SUCCESS) {
+        // 回滚已分配的 infos
+        vm_deallocate(mach_task_self(), (vm_address_t)g_clean_dyld_infos, infos_size);
+        g_clean_dyld_infos = NULL;
+        NSLog(@"小罪ADD: systemhook: [DYLD] vm_allocate array 失败 kr=0x%x", kr);
+        return kr;
+    }
+    g_clean_info_array = (struct dyld_image_info *)array_addr;
+    return KERN_SUCCESS;
+}
+
+static void build_clean_dyld_infos(struct dyld_all_image_infos *real_infos) {
+    if (!real_infos || real_infos->infoArrayCount == 0) return;
+
+    pthread_mutex_lock(&g_clean_lock);
+
+    if (ensure_clean_buffers_allocated() != KERN_SUCCESS) {
+        pthread_mutex_unlock(&g_clean_lock);
+        return;
+    }
+
+    // 复制结构体本身
+    memcpy(g_clean_dyld_infos, real_infos, sizeof(struct dyld_all_image_infos));
+
+    uint32_t orig_count = real_infos->infoArrayCount;
+    struct dyld_image_info *orig_array = (struct dyld_image_info *)real_infos->infoArray;
+    if (!orig_array) {
+        pthread_mutex_unlock(&g_clean_lock);
+        return;
+    }
+
+    // 过滤：只保留不被隐藏的条目
+    uint32_t new_count = 0;
+    for (uint32_t i = 0; i < orig_count && new_count < kMaxCleanImages; i++) {
+        if (should_hide_image(orig_array[i].imageFilePath)) {
+            continue;
+        }
+        g_clean_info_array[new_count] = orig_array[i];
+        new_count++;
+    }
+
+    g_clean_dyld_infos->infoArrayCount = new_count;
+    g_clean_dyld_infos->infoArray      = (const struct dyld_image_info *)g_clean_info_array;
+    g_clean_count                      = new_count;
+
+    pthread_mutex_unlock(&g_clean_lock);
+
+    NSLog(@"小罪ADD: systemhook: [DYLD] 副本刷新完成, 原始 %u -> 过滤后 %u",
+          orig_count, new_count);
+}
+
 
 kern_return_t replaced_task_info(
     task_name_t target_task,
@@ -1957,14 +2048,27 @@ kern_return_t replaced_task_info(
 
         // ============ 0x11: TASK_DYLD_INFO ============
         case TASK_DYLD_INFO: {
-            // all_image_info_addr 指向 dyld 内部活结构，
-            // 篡改会破坏 dyld 状态，仅在日志中记录供分析。
-            task_dyld_info_t info = (task_dyld_info_t)task_info_out;
-            NSLog(@"小罪ADD: systemhook: [+] TASK_DYLD_INFO (0x11) all_image_info_addr=0x%llx count=%llu (未修改)",
-                  (unsigned long long)info->all_image_info_addr,
-                  (unsigned long long)info->all_image_info_size);
-            break;
-        }
+	    	task_dyld_info_t info = (task_dyld_info_t)task_info_out;
+		    if (info->all_image_info_addr == 0) {
+		        NSLog(@"小罪ADD: systemhook: [DYLD] all_image_info_addr=0, 跳过");
+		        break;
+		    }
+
+		    struct dyld_all_image_infos *real_infos =
+		        (struct dyld_all_image_infos *)(uintptr_t)info->all_image_info_addr;
+		
+		    build_clean_dyld_infos(real_infos);
+		
+		    if (g_clean_dyld_infos) {
+		        info->all_image_info_addr = (mach_vm_address_t)(uintptr_t)g_clean_dyld_infos;
+		        info->all_image_info_size = (mach_vm_size_t)sizeof(struct dyld_all_image_infos);
+		    }
+		
+		    NSLog(@"小罪ADD: systemhook: [+] TASK_DYLD_INFO (0x11) 已替换为过滤副本 "
+		          @"(addr=0x%llx, count=%u)",
+		          (unsigned long long)info->all_image_info_addr, g_clean_count);
+		    break;
+		}
 
         // ============ 以下 flavor 仅观察，不篡改（身份/状态基线） ============
         case TASK_SECURITY_TOKEN: {
