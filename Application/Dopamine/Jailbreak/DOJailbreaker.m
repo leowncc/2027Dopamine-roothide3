@@ -710,6 +710,8 @@ void *boomerang_server(struct boomerang_info *info)
         [self cleanUpPostExploitation];
         return;
     }
+
+	NSLog(@"小罪ADD: injectLaunchdHook done!");
     
     // After the launchd hook is initialized, we need to make the app believe the device is jailbroken
     [[DOEnvironmentManager sharedManager] setJailbroken:YES withVersion:[NSString stringWithContentsOfFile:JBROOT_PATH(@"/basebin/.version") encoding:NSUTF8StringEncoding error:nil]];
@@ -742,11 +744,15 @@ if (ret != 0) {
     return;
 }
 
+NSLog(@"小罪ADD: basebin_generate done!");
+
+/*
 ret = ensure_dyld_trustcache(JBROOT_PATH("/basebin/.fakelib/dyld"));
 if (ret != 0) {
     *errOut = [NSError errorWithDomain:JBErrorDomain code:JBErrorCodeFailedInitFakeLib userInfo:@{NSLocalizedDescriptionKey : [NSString stringWithFormat:@"Failed to upload dyld trustcache: %d", ret]}];
     return;
 }
+*/
 
 exec_set_patch(true); /* launchdhook injected and dyld patched, 
 now we can enable dyld patching for new process */
@@ -758,6 +764,8 @@ setenv("DYLD_SHARED_REGION", "use", 1); //ios18.4+
 setenv("DISABLE_TWEAKS", "1", 1);
 // using the stock path during jailbreaking
 setenv("DYLD_INSERT_LIBRARIES", JBROOT_PATH("/basebin/systemhook.dylib"), 1);
+
+return;
 
 /******************************** roothide specific *************************/
 
