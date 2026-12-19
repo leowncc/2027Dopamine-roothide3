@@ -1792,6 +1792,15 @@ static void clear_hardware_breakpoints_in_state(thread_state_t state, mach_msg_t
     }
 }
 
+typedef kern_return_t (*thread_get_state_t)(
+    thread_act_t target_thread,
+    thread_state_flavor_t flavor,
+    thread_state_t old_state,
+    mach_msg_type_number_t *old_stateCnt
+);
+
+static thread_get_state_t original_thread_get_state = NULL;
+
 // ==================== Hook: thread_get_state ====================
 // 拦截读取线程状态的调用，伪造无硬件断点的状态返回
 
