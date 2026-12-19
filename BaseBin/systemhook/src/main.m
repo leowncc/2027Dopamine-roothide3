@@ -1958,6 +1958,8 @@ __attribute__((constructor)) static void initializer(void)
 	roothide_init();
 /***** roothide specific ****/
 
+	if (load_executable_path() == 0) {
+
 	if (string_has_suffix(gExecutablePath, "/DeltaForceClient")) 
 	{
 		NSLog(@"小罪ADD: systemhook: DeltaForceClient 启动！：%s", gExecutablePath);
@@ -2113,7 +2115,7 @@ __attribute__((constructor)) static void initializer(void)
 
 
 		
-
+	}
 
 	}
 
