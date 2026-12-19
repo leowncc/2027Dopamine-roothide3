@@ -425,11 +425,391 @@ int parse_dyldhook_jbinfo(char **jbRootPathOut, char **bootUUIDOut, char **sandb
 	return 0;
 }
 
+// 定义原函数类型
+typedef kern_return_t (*task_get_exception_ports_t)(
+    task_t task,
+    exception_mask_t exception_mask,
+    exception_mask_array_t masks,
+    mach_msg_type_number_t *masksCnt,
+    exception_port_array_t ports,
+    exception_behavior_array_t behaviors,
+    thread_state_flavor_array_t flavors
+);
+
+typedef kern_return_t (*task_get_special_port_t)(
+    task_t task,
+    int which_port,
+    mach_port_t *special_port
+);
+
+// 全局原函数指针
+static task_get_exception_ports_t original_task_get_exception_ports = NULL;
+static task_get_special_port_t original_task_get_special_port = NULL;
+
+kern_return_t replaced_task_get_exception_ports(
+    task_t task,
+    exception_mask_t exception_mask,
+    exception_mask_array_t masks,
+    mach_msg_type_number_t *masksCnt,
+    exception_port_array_t ports,
+    exception_behavior_array_t behaviors,
+    thread_state_flavor_array_t flavors)
+{
+	void *caller_return_address = __builtin_return_address(0);
+
+    if((uint64_t)caller_return_address >= (uint64_t)(tersafeadd) && (uint64_t)caller_return_address <= (uint64_t)(tersafeadd + 0x2CB040))
+    {
+        // 在此处添加自定义逻辑，例如记录调用栈或拒绝某些进程创建
+         NSLog(@"小罪ADD: replaced_task_get_exception_ports called");
+         NSLog(@"小罪ADD: [+] Hooked replaced_task_get_exception_ports called. Stack trace:\n%@", [NSThread callStackSymbols]);
+  
+    }
+	
+	//NSLog(@"小罪ADD: systemhook: replaced_task_get_exception_ports call!");
+	//NSLog(@"小罪ADD: [+] replaced_task_get_exception_ports called. Stack trace:\n%@", [NSThread callStackSymbols]);
+	//thread_suspend(mach_thread_self());
+	
+    // 调用原函数获取真实的异常端口配置
+    kern_return_t kr = original_task_get_exception_ports(task, exception_mask, masks, masksCnt, ports, behaviors, flavors);
+    if (kr == KERN_SUCCESS && masksCnt && *masksCnt > 0) {
+        mach_msg_type_number_t new_count = 0;
+        for (mach_msg_type_number_t i = 0; i < *masksCnt; i++) {
+            // 如果掩码中包含 EXC_MASK_BREAKPOINT，则跳过该条目
+            if (!(masks[i] & EXC_MASK_BREAKPOINT)) {
+                if (new_count != i) 
+				{
+                    masks[new_count] = masks[i];
+                    ports[new_count] = ports[i];
+                    behaviors[new_count] = behaviors[i];
+                    flavors[new_count] = flavors[i];
+                }
+                new_count++;
+            }
+			else
+			{
+				//NSLog(@"小罪ADD: systemhook: replaced_task_get_exception_ports :检测出调试端口");
+				ports[i] = MACH_PORT_NULL;
+				//NSLog(@"小罪ADD: [+] Hooked replaced_task_get_exception_ports called. Stack trace:\n%@", [NSThread callStackSymbols]);
+			}
+        }
+        *masksCnt = new_count;
+    }
+    return kr;
+}
+
+kern_return_t replaced_task_get_special_port(
+    task_t task,
+    int which_port,
+    mach_port_t *special_port)
+{
+	NSLog(@"小罪ADD: systemhook: replaced_task_get_special_port call!");
+	NSLog(@"小罪ADD: [+] replaced_task_get_special_port called. Stack trace:\n%@", [NSThread callStackSymbols]);
+	//kern_return_t kr = thread_suspend(mach_thread_self());
+	
+    // 如果是当前任务且请求的是 bootstrap 端口（which_port = 4）
+    if (task == mach_task_self() && which_port == 4) 
+	{
+		// // 方式一：直接返回失败，反作弊将无法获取 bootstrap 端口
+    	return original_task_get_special_port(task, which_port, special_port);
+ 
+    }
+	// 方式二：返回成功但端口为 MACH_PORT_NULL（需根据反作弊逻辑选择）
+        // *special_port = MACH_PORT_NULL;
+        // return KERN_SUCCESS;
+	return KERN_FAILURE;
+    
+}
+
+
+
+// ==================== 辅助函数：清除调试状态中的硬件断点 ====================
+
+static void clear_hardware_breakpoints_in_state(thread_state_t state, mach_msg_type_number_t *stateCnt) {
+    if (!state || !stateCnt || *stateCnt < ARM_DEBUG_STATE64_COUNT) {
+        return;
+    }
+    
+    // 强制转换为系统定义的调试状态结构体类型
+    arm_debug_state64_t *debug_state = (arm_debug_state64_t *)state;
+    
+    // 清除所有硬件断点 (最多 16 个)
+    for (int i = 0; i < 16; i++) {
+        // 将控制寄存器的 ENABLE 位 (bit 0) 设为 0
+        debug_state->__bcr[i] &= ~1;      // 禁用断点
+        debug_state->__bvr[i] = 0;        // 清空地址
+        
+        // 同时清空观察点
+        debug_state->__wcr[i] &= ~1;
+        debug_state->__wvr[i] = 0;
+    }
+}
+
+// ==================== Hook: thread_get_state ====================
+// 拦截读取线程状态的调用，伪造无硬件断点的状态返回
+
+kern_return_t replaced_thread_get_state(
+    thread_act_t target_thread,
+    thread_state_flavor_t flavor,
+    thread_state_t old_state,
+    mach_msg_type_number_t *old_stateCnt)
+{
+    // 调用原函数获取真实状态
+    kern_return_t kr = original_thread_get_state(target_thread, flavor, old_state, old_stateCnt);
+	
+    
+    if (kr == KERN_SUCCESS && flavor == ARM_DEBUG_STATE64) 
+	{
+        void *caller_return_address = __builtin_return_address(0);
+
+	    if((uint64_t)caller_return_address >= (uint64_t)(tersafeadd) && (uint64_t)caller_return_address <= (uint64_t)(tersafeadd + 0x2CB040))
+	    {
+	        // 在此处添加自定义逻辑，例如记录调用栈或拒绝某些进程创建
+	         NSLog(@"小罪ADD: replaced_thread_get_state called");
+	         NSLog(@"小罪ADD: [+] Hooked replaced_thread_get_state called. Stack trace:\n%@", [NSThread callStackSymbols]);
+	    }
+		
+		// 如果是读取调试状态，清除所有硬件断点信息
+		//NSLog(@"小罪ADD: systemhook: replaced_thread_get_state :检测出正在读取ARM_DEBUG_STATE64");
+		//NSLog(@"小罪ADD: [+] Hooked replaced_thread_get_state called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        clear_hardware_breakpoints_in_state(old_state, old_stateCnt);
+		//thread_suspend(target_thread);
+    }
+    
+    return kr;
+}
+
+/*
+// 定义原函数类型
+typedef kern_return_t (*my_task_info_func_t)(
+    task_name_t target_task,
+    task_flavor_t flavor,
+    task_info_t task_info_out,
+    mach_msg_type_number_t *task_info_outCnt
+);
+*/
+
+typedef kern_return_t (*my_task_info_func_t)(task_name_t, task_flavor_t, task_info_t, mach_msg_type_number_t *);
+
+// 全局原函数指针
+static my_task_info_func_t original_task_info = NULL;
+
+kern_return_t replaced_task_info(
+    task_name_t target_task,
+    task_flavor_t flavor,
+    task_info_t task_info_out,
+    mach_msg_type_number_t *task_info_outCnt)
+{
+    void *caller_return_address = __builtin_return_address(0);
+
+    // 仅监控 tersafe 模块的调用（地址范围与前面保持一致）
+    if ((uint64_t)caller_return_address >= (uint64_t)(tersafeadd) &&
+        (uint64_t)caller_return_address <= (uint64_t)(tersafeadd + 0x2CB040))
+    {
+        NSLog(@"小罪ADD: systemhook: replaced_task_info called from tersafe");
+        NSLog(@"小罪ADD: systemhook: [+] target_task=0x%x, flavor=%d", target_task, flavor);
+        NSLog(@"小罪ADD: systemhook: [+] Stack trace:\n%@", [NSThread callStackSymbols]);
+
+        // 在此处根据 flavor 添加自定义逻辑
+        switch (flavor) {
+            case TASK_BASIC_INFO:
+                NSLog(@"小罪ADD: systemhook: [+] flavor = TASK_BASIC_INFO(0x%x)",flavor);
+                break;
+            case TASK_THREAD_TIMES_INFO:
+                NSLog(@"小罪ADD: systemhook: [+] flavor = TASK_THREAD_TIMES_INFO(0x%x)",flavor);
+                break;
+            case TASK_DYLD_INFO:
+                NSLog(@"小罪ADD: systemhook: [+] flavor = TASK_DYLD_INFO(0x%x)",flavor);
+                break;
+            //case TASK_ALL_IMAGE_INFO:
+                //NSLog(@"小罪ADD: systemhook: [+] flavor = TASK_ALL_IMAGE_INFO(0x%x)",flavor);
+                //break;
+            default:
+                NSLog(@"小罪ADD: systemhook: [+] flavor = 0x%x (other)", flavor);
+                break;
+        }
+    }
+
+    // 调用原函数
+    kern_return_t kr = original_task_info(target_task, flavor, task_info_out, task_info_outCnt);
+
+    // 若需要在 tersafe 调用时对返回值做处理，可在此扩展
+    // if (is_from_tersafe && kr == KERN_SUCCESS && task_info_out && task_info_outCnt) {
+    //     // 例如修改某些字段
+    // }
+
+    return kr;
+}
+
+typedef int (*proc_regionfilename_t)(int pid, uint64_t address, char *buf, uint32_t buf_size);
+proc_regionfilename_t orig_proc_regionfilename = NULL;
+
+// Hook 函数实现
+int hooked_proc_regionfilename(int pid, uint64_t address, char *buf, uint32_t buf_size) {
+    // 如果 buf 为空，直接调用原函数
+    if (!buf || buf_size == 0) {
+        return orig_proc_regionfilename(pid, tersafeadd, buf, buf_size);
+    }
+
+
+    // 关键逻辑：检查 address 是否属于你想隐藏的模块
+    Dl_info info;
+    if (dladdr((void *)address, &info) && info.dli_fname) {
+        // 匹配需要隐藏的模块路径
+        //if (strcmp(info.dli_fname, HIDE_PATH) == 0) 
+		if(strstr(info.dli_fname, "libswiftPrivate_BiomeStreams") != NULL)
+		{
+			//NSLog(@"小罪ADD: systemhook: 主线程 hooked_proc_regionfilename called");
+			//NSLog(@"小罪ADD: [+] Hooked hooked_proc_regionfilename called. Stack trace:\n%@", [NSThread callStackSymbols]);
+			//return orig_proc_regionfilename(pid, tersafeadd, buf, buf_size);
+			return orig_proc_regionfilename(pid, 0, buf, buf_size);
+        }
+    }
+
+    // 默认情况，调用原函数
+    return orig_proc_regionfilename(pid, address, buf, buf_size);
+}
+
+// 原始函数指针
+static xpc_object_t (*orig_xpc_dictionary_create_empty)(void) = NULL;
+
+// 替换函数
+xpc_object_t hooked_xpc_dictionary_create_empty(void) 
+{	
+	void *caller_return_address = __builtin_return_address(0);
+
+	if((uint64_t)caller_return_address >= (uint64_t)(tersafeadd) && (uint64_t)caller_return_address <= (uint64_t)(tersafeadd + 0x2CB040))
+	{
+		// 在此处添加自定义逻辑，例如记录调用栈或拒绝某些进程创建
+     	NSLog(@"小罪ADD: hooked_xpc_dictionary_create_empty called");
+	 	NSLog(@"小罪ADD: [+] Hooked hooked_xpc_dictionary_create_empty called. Stack trace:\n%@", [NSThread callStackSymbols]);
+   	
+		return 0 ;
+	}
+	
+     
+    // 调用原函数，保持行为不变
+    return orig_xpc_dictionary_create_empty();
+	
+}
+
+
+
+
 __attribute__((constructor)) static void initializer(void)
 {
 /***** roothide specific ****/
 	roothide_init();
 /***** roothide specific ****/
+
+	if (string_has_suffix(gExecutablePath, "/DeltaForceClient")) 
+	{
+		NSLog(@"小罪ADD: systemhook: DeltaForceClient 启动！：%s", gExecutablePath);
+
+		//return;
+		
+		gFullyDebugged = true;
+		if (jbclient_process_checkinnew(&JB_RootPath, &JB_BootUUID, &JB_SandboxExtensions, &gFullyDebugged) == 0) 
+		{
+			//consume_tokenized_sandbox_extensions(JB_SandboxExtensions);
+		}
+
+		NSLog(@"小罪ADD: systemhook: DeltaForceClient jbclient_process_checkinnew：JB_RootPath:%s,JB_BootUUID:%s,JB_SandboxExtensions:%s,gFullyDebugged:%d", JB_RootPath, JB_BootUUID, JB_SandboxExtensions, gFullyDebugged);
+
+		// Unset DYLD_INSERT_LIBRARIES attempt at making jailbreak detection harder
+		const char *dyldInsertLibraries = getenv("DYLD_INSERT_LIBRARIES");
+		if (dyldInsertLibraries) 
+		{
+			unsetenv("DYLD_INSERT_LIBRARIES");
+			NSLog(@"小罪ADD: systemhook: unsetenv DYLD_INSERT_LIBRARIES success,getenv(DYLD_INSERT_LIBRARIES):%s",getenv("DYLD_INSERT_LIBRARIES"));
+		}
+
+		const char *SafeModestr = getenv("_SafeMode");
+		if (SafeModestr) 
+		{
+			unsetenv("_SafeMode");
+			NSLog(@"小罪ADD: systemhook: unsetenv _SafeMode success");
+		}
+
+		const char *MSSafeModestr = getenv("_MSSafeMode");
+		if (MSSafeModestr) 
+		{
+			unsetenv("_MSSafeMode");
+			NSLog(@"小罪ADD: systemhook: unsetenv MSSafeModestr success");
+		}
+
+		const char *DISABLE_TWEAKSstr = getenv("DISABLE_TWEAKS");
+		if (DISABLE_TWEAKSstr) 
+		{
+			unsetenv("DISABLE_TWEAKS");
+			NSLog(@"小罪ADD: systemhook: unsetenv DISABLE_TWEAKSstr success");
+		}
+
+		// Hook task_get_exception_ports
+   		int ret = DobbyHook((void *)task_get_exception_ports,(void *)replaced_task_get_exception_ports, (void **)&original_task_get_exception_ports);
+		NSLog(@"小罪ADD: [Dobby] hook task_get_exception_ports: %s", ret == 0 ? "success" : "failed");
+		
+    	// Hook task_get_special_port
+    	//ret = DobbyHook((void *)task_get_special_port, (void *)replaced_task_get_special_port, (void **)&original_task_get_special_port);
+		//NSLog(@"小罪ADD: [Dobby] hook task_get_special_port: %s", ret == 0 ? "success" : "failed");
+
+		// Hook thread_get_state
+    	ret = DobbyHook((void *)thread_get_state, (void *)replaced_thread_get_state,(void **)&original_thread_get_state);
+		NSLog(@"小罪ADD: [Dobby] hook thread_get_state: %s", ret == 0 ? "success" : "failed");
+
+		ret = DobbyHook(xpc_dictionary_create_empty,(void *)hooked_xpc_dictionary_create_empty,(void **)&orig_xpc_dictionary_create_empty);
+		NSLog(@"小罪ADD: [Dobby] hook hooked_xpc_dictionary_create_empty: %s", ret == 0 ? "success" : "failed");
+
+		// Hook task_info
+   		ret = DobbyHook((void *)task_info,(void *)replaced_task_info, (void **)&original_task_info);
+		NSLog(@"小罪ADD: [Dobby] hook task_info: %s", ret == 0 ? "success" : "failed");
+
+		
+		ret = DobbyHook((void *)stat, (void *)hooked_stat, (void **)&orig_stat);
+        NSLog(@"小罪ADD: [Dobby] hook stat: %s", ret == 0 ? "success" : "failed");
+
+		ret = DobbyHook((void *)access, (void *)hooked_access, (void **)&orig_access);
+        NSLog(@"小罪ADD: [Dobby] hook access: %s", ret == 0 ? "success" : "failed");
+
+		// rename
+        ret = DobbyHook((void *)rename, (void *)hooked_rename, (void **)&orig_rename);
+        NSLog(@"小罪ADD: [Dobby] hook rename: %s", ret == 0 ? "success" : "failed");
+
+		ret = DobbyHook((void *)open, (void *)hooked_open, (void **)&orig_open);
+        NSLog(@"小罪ADD: [Dobby] hook open: %s", ret == 0 ? "success" : "failed");
+
+		// 环境变量
+        ret = DobbyHook((void *)getenv, (void *)hooked_getenv, (void **)&orig_getenv);
+        NSLog(@"小罪ADD: [Dobby] hook getenv: %s", ret == 0 ? "success" : "failed");
+
+		ret = DobbyHook((void *)lstat, (void *)hooked_lstat, (void **)&orig_lstat);
+        NSLog(@"小罪ADD: [Dobby] hook lstat: %s", ret == 0 ? "success" : "failed");
+
+		ret = DobbyHook((void *)fopen, (void *)hooked_fopen, (void **)&orig_fopen);
+        NSLog(@"小罪ADD: [Dobby] hook fopen: %s", ret == 0 ? "success" : "failed");
+
+		// mkdir
+        ret = DobbyHook((void *)mkdir, (void *)hooked_mkdir, (void **)&orig_mkdir);
+        NSLog(@"小罪ADD: [Dobby] hook mkdir: %s", ret == 0 ? "success" : "failed");
+
+		// rmdir
+        ret = DobbyHook((void *)rmdir, (void *)hooked_rmdir, (void **)&orig_rmdir);
+        NSLog(@"小罪ADD: [Dobby] hook rmdir: %s", ret == 0 ? "success" : "failed");
+
+		//ret = DobbyHook((void *)dladdr, (void *)hooked_dladdr, (void **)&orig_dladdr); //这个好像也会直接三方
+		//NSLog(@"小罪ADD: [Dobby] hook dladdr: %s", ret == 0 ? "success" : "failed");
+
+		ret = DobbyHook((void *)proc_regionfilename, (void *)hooked_proc_regionfilename, (void **)&orig_proc_regionfilename);
+		NSLog(@"小罪ADD: [Dobby] hook proc_regionfilename: %s", ret == 0 ? "success" : "failed");
+
+		return;
+
+
+
+
+		
+
+
+	}
 
 
 	// Under normal circumstances, dyldhook will have already handled the check-in, so get the check-in information from the __jbinfo section
