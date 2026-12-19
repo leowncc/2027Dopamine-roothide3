@@ -425,6 +425,858 @@ int parse_dyldhook_jbinfo(char **jbRootPathOut, char **bootUUIDOut, char **sandb
 	return 0;
 }
 
+// ---------- 黑名单路径 ----------
+static NSArray *jailbreakPaths = nil;
+
+// ---------- 保存原始函数指针 ----------
+// 对于 C 函数，通过 dlsym 获取原始地址（假设未被 litehook 修改符号表）
+static int (*orig_access)(const char *, int);
+static int (*orig_stat)(const char *, struct stat *);
+static int (*orig_lstat)(const char *, struct stat *);
+static int (*orig_open)(const char *, int, ...);
+static FILE *(*orig_fopen)(const char *, const char *);
+static pid_t (*orig_fork)(void);
+// 保存原始函数指针
+static int (*orig_fstat)(int fd, struct stat *buf);
+
+
+static char *(*orig_getenv)(const char *);
+static const char *(*orig_dyld_get_image_name)(uint32_t);
+static void *(*orig_dlopen)(const char *, int);
+static void *(*orig_dlsym)(void *, const char *);
+static uint32_t (*orig_dyld_image_count)(void);
+static int (*orig_dladdr)(const void *addr, Dl_info *info);
+
+// ---------- 原始函数指针 ----------
+static int (*orig_stat64)(const char *path, struct stat64 *buf);
+static int (*orig_mkdir)(const char *path, mode_t mode);
+static int (*orig_rmdir)(const char *path);
+static int (*orig_rename)(const char *oldpath, const char *newpath);
+
+
+// ---------- 辅助函数：检查路径是否在黑名单中 ----------
+static BOOL isJailbreakPath(const char *path) {
+    if (!path) return NO;
+    
+    if (!jailbreakPaths)
+    {
+        jailbreakPaths = @[
+                    @"/Applications/Cydia.app",
+                    @"/Applications/Sileo.app",
+                    @"/Applications/Zebra.app",
+                    @"/bin/bash",
+                    @"/bin/sh",
+                    @"/usr/sbin/sshd",
+                    @"/usr/libexec/ssh-keysign",
+                    @"/etc/apt",
+                    @"/etc/ssh/sshd_config",
+                    @"/Library/MobileSubstrate/MobileSubstrate.dylib",
+                    @"/Library/MobileSubstrate/DynamicLibraries",
+                    @"/var/lib/cydia",
+                    @"/var/cache/apt",
+                    @"/var/tmp/cydia.log",
+                    @"/private/var/lib/apt",
+                    @"/private/var/stash",
+                    @"systemhook",
+                    @"roothide",
+					@"basebin",
+					@"Troll",
+					@"sign",
+					@"jb",
+					@"libjail",
+                ];
+    }
+    
+    NSString *nsPath = [NSString stringWithUTF8String:path];
+    for (NSString *black in jailbreakPaths) {
+        if ([nsPath hasPrefix:black] || [nsPath isEqualToString:black]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// ---------- 辅助函数：检查路径是否在反作弊文件中 ----------
+static BOOL isdocPath(const char *path) {
+    if (!path) return NO;
+    
+    NSString *nsPath = [NSString stringWithUTF8String:path];
+    
+    if ([nsPath hasPrefix:@"ano"])//|| [nsPath hasPrefix:@"Library"]
+    {
+        return YES;
+    }
+   
+    return NO;
+}
+
+
+// ---------- 线程黑名单管理（专为 stat 钩子） ----------
+#define MAX_STAT_BLACKLISTED_THREADS 200
+static pthread_t stat_blacklisted_threads[MAX_STAT_BLACKLISTED_THREADS];
+static int stat_blacklist_count = 0;
+static pthread_mutex_t stat_blacklist_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+
+
+// 检查线程是否已在 stat 黑名单中
+static int isStatThreadBlacklisted(pthread_t thread) {
+    for (int i = 0; i < stat_blacklist_count; i++) {
+        if (pthread_equal(stat_blacklisted_threads[i], thread)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// 将当前线程加入 stat 黑名单（若未满且未加入）
+static void addCurrentStatThreadToBlacklist(void) {
+    pthread_t current = pthread_self();
+    pthread_mutex_lock(&stat_blacklist_mutex);
+    if (stat_blacklist_count < MAX_STAT_BLACKLISTED_THREADS && !isStatThreadBlacklisted(current)) {
+        stat_blacklisted_threads[stat_blacklist_count++] = current;
+        NSLog(@"小罪ADD: addCurrentStatThreadToBlacklist：线程 %p 已加入 stat/access/lstat 黑名单", (void *)current);
+    }
+    pthread_mutex_unlock(&stat_blacklist_mutex);
+}
+
+
+bool issjz = false;
+
+
+// ---------- 1. 文件操作类 ----------
+int hooked_access(const char *path, int amode) {
+
+	if (strstr(path, "/DeltaForceClient.app") != NULL) 
+	{
+        return orig_access(path, amode);
+    }
+
+	if (strstr(path, "/smoba.app") != NULL) 
+	{
+	    return orig_access(path, amode);
+	}
+
+	if(
+		(strcmp(path,"/private/var/containers/Bundle/Application") == 0 )||
+		(strcmp(path,"/Applications") == 0 )||
+		(strcmp(path,"/private/var/mobile/Containers/Data/Application") == 0 )||
+		(strstr(path, "Containers/Data/Application") != NULL) ||
+		(strstr(path, "/PrivateFrameworks/") != NULL) ||
+		(strstr(path, "/Frameworks/") != NULL) 
+		
+	)
+	{
+		return orig_access(path, amode);
+	}
+
+	if(issjz)
+	{
+		// 检查当前线程是否在黑名单中（刚加入的线程肯定在）
+	    pthread_mutex_lock(&stat_blacklist_mutex);
+	    int is_blacklisted = isStatThreadBlacklisted(pthread_self());
+	    pthread_mutex_unlock(&stat_blacklist_mutex);
+	
+		if (is_blacklisted) 
+		{
+			NSLog(@"小罪ADD: hooked_access 命中 is_blacklisted黑名单线程 ! path:%s",path);
+			NSLog(@"小罪ADD: [+] Hooked hooked_access called. Stack trace:\n%@", [NSThread callStackSymbols]);
+	      
+	        errno = ENOENT;
+	        return -1;
+	    }
+	}
+	
+    if (isJailbreakPath(path)) {
+
+		NSLog(@"小罪ADD: hooked_access called ! 命中isJailbreakPath: path:%s",path);
+		NSLog(@"小罪ADD: [+] Hooked hooked_access called. Stack trace:\n%@", [NSThread callStackSymbols]);
+		addCurrentStatThreadToBlacklist();
+        errno = ENOENT;
+        return -1;
+    }
+
+	if (isdocPath(path)) {
+		NSLog(@"小罪ADD: hooked_access called ! 命中isdocPath: path:%s",path);
+		NSLog(@"小罪ADD: [+] Hooked hooked_access called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        //return 0;
+    }
+
+	
+	
+    return orig_access(path, amode);
+}
+
+// ---------- 钩子函数：stat ----------
+int hooked_stat(const char *path, struct stat *buf) {
+	int rt =  -1;
+
+	if (strstr(path, "/DeltaForceClient.app") != NULL) 
+	{
+        return orig_stat(path, buf);
+    }
+
+	if (strstr(path, "/smoba.app") != NULL) 
+	{
+        return orig_stat(path, buf);
+    }
+
+	if(
+		(strcmp(path,"/private/var/containers/Bundle/Application") == 0 )||
+		(strcmp(path,"/Applications") == 0 )||
+		(strcmp(path,"/private/var/mobile/Containers/Data/Application") == 0 )||
+		(strstr(path, "Containers/Data/Application") != NULL) ||
+		(strstr(path, "/PrivateFrameworks/") != NULL) ||
+		(strstr(path, "/Frameworks/") != NULL) 
+		
+	)
+	{
+		return orig_stat(path, buf);
+	}
+
+	if(issjz)
+	{
+		// 检查当前线程是否在黑名单中（刚加入的线程肯定在）
+	    pthread_mutex_lock(&stat_blacklist_mutex);
+	    int is_blacklisted = isStatThreadBlacklisted(pthread_self());
+	    pthread_mutex_unlock(&stat_blacklist_mutex);
+	
+		if (is_blacklisted) 
+		{
+			NSLog(@"小罪ADD: hooked_stat 命中 is_blacklisted黑名单线程 ! path:%s",path);
+			NSLog(@"小罪ADD: [+] Hooked hooked_stat called. Stack trace:\n%@", [NSThread callStackSymbols]);
+	      
+	        errno = ENOENT;
+	        return -1;
+	    }
+	}
+    
+    
+    if (isJailbreakPath(path)) 
+	{
+		NSLog(@"小罪ADD: hooked_stat 命中 isJailbreakPath ! path:%s",path);
+		NSLog(@"小罪ADD: [+] Hooked hooked_stat called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        addCurrentStatThreadToBlacklist();
+		errno = ENOENT;
+        return -1;
+    }
+
+	if (isdocPath(path)) 
+	{
+		NSLog(@"小罪ADD: hooked_stat 命中 isdocPath ! path:%s",path);
+		NSLog(@"小罪ADD: [+] Hooked hooked_stat called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        //return 0;
+    }
+
+	rt = orig_stat(path, buf);
+	
+    return rt;
+}
+
+// ---------- 钩子函数：lstat ----------
+int hooked_lstat(const char *path, struct stat *buf) {
+
+	int rt = -1;
+
+	if (strstr(path, "/DeltaForceClient.app") != NULL) 
+	{
+        return orig_lstat(path, buf);
+    }
+
+	if (strstr(path, "/smoba.app") != NULL) 
+	{
+        return orig_lstat(path, buf);
+    }
+
+	if(
+		(strcmp(path,"/private/var/containers/Bundle/Application") == 0 )||
+		(strcmp(path,"/Applications") == 0 )||
+		(strcmp(path,"/private/var/mobile/Containers/Data/Application") == 0 )||
+		(strstr(path, "Containers/Data/Application") != NULL) ||
+		(strstr(path, "/PrivateFrameworks/") != NULL) ||
+		(strstr(path, "/Frameworks/") != NULL) 
+		
+	)
+	{
+		return orig_lstat(path, buf);
+	}
+
+	if(issjz)
+	{
+		// 检查当前线程是否在黑名单中（刚加入的线程肯定在）
+	    pthread_mutex_lock(&stat_blacklist_mutex);
+	    int is_blacklisted = isStatThreadBlacklisted(pthread_self());
+	    pthread_mutex_unlock(&stat_blacklist_mutex);
+	
+		if (is_blacklisted) 
+		{
+			NSLog(@"小罪ADD: hooked_lstat 命中 is_blacklisted黑名单线程 ! path:%s",path);
+			NSLog(@"小罪ADD: [+] Hooked hooked_stat called. Stack trace:\n%@", [NSThread callStackSymbols]);
+	      
+	        errno = ENOENT;
+	        return -1;
+	    }
+	}
+    
+    
+    if (isJailbreakPath(path)) {
+		NSLog(@"小罪ADD: hooked_lstat 命中 isJailbreakPath ! path:%s",path);
+		NSLog(@"小罪ADD: [+] Hooked hooked_lstat called. Stack trace:\n%@", [NSThread callStackSymbols]);
+		addCurrentStatThreadToBlacklist();
+        errno = ENOENT;
+        return -1;
+    }
+
+	if (isdocPath(path)) 
+	{
+		NSLog(@"小罪ADD: hooked_lstat 命中 isJailbreakPath ! path:%s",path);
+		NSLog(@"小罪ADD: [+] Hooked hooked_lstat called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        //return 0;
+    }
+
+	rt = orig_lstat(path, buf);
+
+	return rt;
+
+	//return orig_lstat(path, buf);
+    //return syscall(190, path, buf);
+}
+
+int hooked_open(const char *path, int flags, ...) {
+	//NSLog(@"小罪ADD: hooked_open called ! path:%s",path);
+
+	
+	
+    if (isJailbreakPath(path)) {
+		NSLog(@"小罪ADD: hooked_open 命中 isJailbreakPath ! path:%s",path);
+		NSLog(@"小罪ADD: [+] Hooked hooked_open called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        errno = ENOENT;
+        return -1;
+    }
+
+	if (isdocPath(path)) {
+		NSLog(@"小罪ADD: hooked_open 命中 isdocPath ! path:%s",path);
+		NSLog(@"小罪ADD: [+] Hooked hooked_open called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        //errno = ENOENT;
+        //return -1;
+    }
+	
+    // 处理可变参数
+    mode_t mode = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = va_arg(ap, int);
+        va_end(ap);
+        return orig_open(path, flags, mode);
+    }
+    return orig_open(path, flags, mode);
+}
+
+FILE *hooked_fopen(const char *filename, const char *mode) {
+    // 检查文件路径是否在黑名单中
+    if (isJailbreakPath(filename)) 
+	{
+		NSLog(@"小罪ADD: hooked_fopen 命中 isJailbreakPath ! filename:%s,mode:%s",filename,mode);
+		NSLog(@"小罪ADD: [+] Hooked hooked_fopen called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        errno = ENOENT;          // 假装文件不存在
+        return NULL;
+    }
+
+	if (isdocPath(filename)) {
+		NSLog(@"小罪ADD: hooked_fopen 命中 isdocPath ! filename:%s,mode:%s",filename,mode);
+		NSLog(@"小罪ADD: [+] Hooked hooked_fopen called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        //errno = ENOENT;
+        //return NULL;
+    }
+    // 调用原始 fopen
+    return orig_fopen(filename, mode);
+}
+
+
+
+// ---------- 2. 环境变量检测 ----------
+static __thread int in_hook = 0;  // 线程局部变量
+
+char *hooked_getenv(const char *name) {
+
+    if (strcmp(name, "DYLD_INSERT_LIBRARIES") == 0) {
+		NSLog(@"小罪ADD: hooked_getenv 命中 name ! filename:%s",name);
+		NSLog(@"小罪ADD: [+] Hooked hooked_getenv called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        return NULL;
+    }
+    return orig_getenv(name);
+}
+
+// ---------- 3. 动态库检测 ----------
+const char *hooked_dyld_get_image_name(uint32_t index) {
+    const char *name = orig_dyld_get_image_name(index);
+	
+    if (name) {
+        NSString *nsName = [NSString stringWithUTF8String:name];
+        NSArray *blacklistedLibs = @[@"MobileSubstrate", @"Substrate", @"CydiaSubstrate", @"Frida", @"systemhook", @"roothide", @"hook",@"Troll",@"sign",@"jb",@"libjail"];
+        for (NSString *lib in blacklistedLibs) {
+            if ([nsName containsString:lib]) {
+			NSLog(@"小罪ADD: hooked_dyld_get_image_name called 命中 blacklistedLibs! lib:%@ ,name:%s",lib,name);
+                //return "/usr/lib/libSystem.B.dylib";
+				return "";
+            }
+        }
+    }
+    return name;
+}
+
+void *hooked_dlsym(void *handle, const char *symbol) {
+
+	//NSLog(@"小罪ADD: hooked_dlsym called ! symbol:%s",symbol);
+    if (symbol) {
+        NSString *nsSymbol = [NSString stringWithUTF8String:symbol];
+        NSArray *blacklistedSymbols = @[@"MSHook", @"Substrate", @"Jailbreak", @"root", @"Root",@"fish",@"systemhook",@"Troll",
+@"jb",@"libjail"];
+        for (NSString *sym in blacklistedSymbols) {
+            if ([nsSymbol containsString:sym]) {
+			NSLog(@"小罪ADD: hooked_dlsym called 命中 blacklistedSymbols! symbol:%s,sym:%@",symbol,sym);
+                return NULL;
+            }
+        }
+    }
+    return orig_dlsym(handle, symbol);
+}
+
+pid_t hooked_fork(void) {
+NSLog(@"小罪ADD: hooked_fork called !");
+    // 某些检测会尝试fork，可返回错误
+    errno = EPERM;
+    return -1;
+}
+
+long selfdylibadd = 0;
+long selfdylibend = 0;
+long selfdylibsize = 0x20000;
+long selfdylibheadersize = 0xB68;
+
+static long Getselfdylibadd() {
+    uint32_t count = _dyld_image_count();
+    for (int i = 0; i < count; i++) {
+        const char * path = (const char *)_dyld_get_image_name(i);
+        
+        NSString *res = [NSString stringWithUTF8String:path];
+        
+        long linshiptr = (long)_dyld_get_image_vmaddr_slide(i);
+        
+        if([res hasSuffix:@"/usr/lib/libswiftPrivate_BiomeStreams.dylib"])// && linshiptr < 0x100000000
+        {
+            //continue;
+            return linshiptr;
+        }
+    }
+    return 0;
+}
+
+// ---------- 2. mkdir Hook ----------
+int hooked_mkdir(const char *path, mode_t mode) {
+    if (isJailbreakPath(path)) {
+		NSLog(@"小罪ADD: hooked_mkdir 命中 isJailbreakPath ! path:%s",path);
+		NSLog(@"小罪ADD: [+] Hooked hooked_mkdir called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        errno = EACCES;  // 权限不足，阻止创建
+        return -1;
+    }
+
+	if (isdocPath(path)) {
+		//NSLog(@"小罪ADD: hooked_mkdir 命中 isdocPath ! path:%s",path);
+        //return 0;
+		NSLog(@"小罪ADD: [+] Hooked hooked_mkdir called. Stack trace:\n%@", [NSThread callStackSymbols]);
+    }
+	
+    return orig_mkdir(path, mode);
+}
+
+// ---------- 3. rmdir Hook ----------
+int hooked_rmdir(const char *path) {
+
+    if (isJailbreakPath(path)) {
+		NSLog(@"小罪ADD: hooked_rmdir 命中 isJailbreakPath ! path:%s",path);
+		NSLog(@"小罪ADD: [+] Hooked hooked_rmdir called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        errno = EACCES;  // 权限不足，阻止创建
+        return -1;
+    }
+
+	if (isdocPath(path)) {
+		//NSLog(@"小罪ADD: hooked_rmdir 命中 isdocPath ! path:%s",path);
+        //return 0;
+		NSLog(@"小罪ADD: [+] Hooked hooked_rmdir called. Stack trace:\n%@", [NSThread callStackSymbols]);
+    }
+    return orig_rmdir(path);
+}
+
+// ---------- 4. rename Hook ----------
+int hooked_rename(const char *oldpath, const char *newpath) {
+    // 检查旧路径或新路径是否在黑名单中
+    if (isJailbreakPath(oldpath) || isJailbreakPath(newpath)) {
+		NSLog(@"小罪ADD: [+] Hooked hooked_rename called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        errno = EACCES;
+        return -1;
+    }
+
+	if (isJailbreakPath(oldpath) || isJailbreakPath(newpath))
+	{
+		NSLog(@"小罪ADD: hooked_rename 命中 isJailbreakPath ! oldpath:%s , newpath:%s",oldpath,newpath);
+		NSLog(@"小罪ADD: [+] Hooked hooked_rename called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        errno = EACCES;  // 权限不足，阻止创建
+        return -1;
+    }
+
+	if (isdocPath(oldpath) || isdocPath(newpath))
+	{
+		NSLog(@"小罪ADD: hooked_rename 命中 isdocPath ! oldpath:%s , newpath:%s",oldpath,newpath);
+		NSLog(@"小罪ADD: [+] Hooked hooked_rename called. Stack trace:\n%@", [NSThread callStackSymbols]);
+        //return 0;
+    }
+
+	
+	
+    return orig_rename(oldpath, newpath);
+}
+
+extern  kern_return_t mach_vm_protect
+(
+ vm_map_t target_task,
+ mach_vm_address_t address,
+ mach_vm_size_t size,
+ boolean_t set_maximum,
+ vm_prot_t new_protection
+ );
+extern  kern_return_t
+mach_vm_region_recurse(
+                       vm_map_t                 map,
+                       mach_vm_address_t        *address,
+                       mach_vm_size_t           *size,
+                       uint32_t                 *depth,
+                       vm_region_recurse_info_t info,
+                       mach_msg_type_number_t   *infoCnt);
+
+extern  kern_return_t
+mach_vm_read_overwrite(
+                       vm_map_t           target_task,
+                       mach_vm_address_t  address,
+                       mach_vm_size_t     size,
+                       mach_vm_address_t  data,
+                       mach_vm_size_t     *outsize);
+
+extern  kern_return_t
+mach_vm_write(
+              vm_map_t                          map,
+              mach_vm_address_t                 address,
+              pointer_t                         data,
+              __unused mach_msg_type_number_t   size);
+
+
+
+
+extern  kern_return_t
+mach_vm_region
+(
+    mach_port_t target_task,
+    mach_vm_address_t *address,
+    mach_vm_size_t *size,
+    vm_region_flavor_t flavor,
+    vm_region_info_t info,
+    mach_msg_type_number_t *infoCnt,
+    mach_port_t *object_name
+);
+ 
+extern  kern_return_t mach_vm_allocate
+(
+    vm_map_t target,
+    mach_vm_address_t *address,
+    mach_vm_size_t size,
+    int flags
+);
+
+extern  kern_return_t mach_vm_deallocate(vm_map_t target, mach_vm_address_t address, mach_vm_size_t size);
+
+extern  kern_return_t mach_vm_remap
+ (
+  vm_map_t dst, mach_vm_address_t *dst_addr, mach_vm_size_t size, mach_vm_offset_t mask, int flags, vm_map_t src, mach_vm_address_t src_addr, boolean_t copy, vm_prot_t *cur_prot, vm_prot_t *max_prot, vm_inherit_t inherit
+  );
+
+extern  kern_return_t
+mach_vm_region_recurse(
+                       vm_map_t                 map,
+                       mach_vm_address_t        *address,
+                       mach_vm_size_t           *size,
+                       uint32_t                 *depth,
+                       vm_region_recurse_info_t info,
+                       mach_msg_type_number_t   *infoCnt);
+
+extern  kern_return_t
+mach_vm_read_overwrite(
+                       vm_map_t           target_task,
+                       mach_vm_address_t  address,
+                       mach_vm_size_t     size,
+                       mach_vm_address_t  data,
+                       mach_vm_size_t     *outsize);
+
+extern  kern_return_t mach_vm_read(vm_map_t target_task, mach_vm_address_t address, mach_vm_size_t size, vm_offset_t *data, mach_msg_type_number_t *dataCnt);
+
+
+extern 
+kern_return_t mach_vm_page_query(vm_map_read_t target_map, mach_vm_offset_t offset, integer_t *disposition, integer_t *ref_count);
+
+
+bool 是否缺页(long address)
+{
+	
+
+    //内存属性
+    
+    
+    mach_port_t object_name;
+    mach_vm_size_t region_size=0;
+    mach_vm_address_t region_base = (uint64_t)address;
+    
+    vm_region_basic_info_data_64_t info = {0};
+    mach_msg_type_number_t info_cnt = VM_REGION_BASIC_INFO_COUNT_64;
+    
+    
+    kern_return_t kr = mach_vm_region(mach_task_self(), &region_base, &region_size,
+                                      VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &info_cnt, &object_name);
+    if(kr != KERN_SUCCESS) {
+        //NSLog(@"mach_vm_region failed! %p", region_base);
+        return true;
+    }
+
+    long addbase = (long)address & ~(PAGE_SIZE-1);
+    long juliptr = address - addbase ;
+    
+    int pqueryinfo;
+    kern_return_t    ret;
+    pqueryinfo = 0;
+    int numref;
+    int mincoreinfo=0;
+    
+    ret = mach_vm_page_query(mach_task_self(), addbase, &pqueryinfo, &numref);
+    
+    if (ret != KERN_SUCCESS)
+    {
+        pqueryinfo = 0;
+        //NSLog(@"小罪add : mach_vm_page_query call fail !");
+    }
+    
+    /*
+    if (pqueryinfo & VM_PAGE_QUERY_PAGE_PRESENT) mincoreinfo |= MINCORE_INCORE;
+    if (pqueryinfo & VM_PAGE_QUERY_PAGE_REF)     mincoreinfo |= MINCORE_REFERENCED;
+    if (pqueryinfo & VM_PAGE_QUERY_PAGE_DIRTY)   mincoreinfo |= MINCORE_MODIFIED;
+    */
+    if (pqueryinfo & VM_PAGE_QUERY_PAGE_PRESENT)
+    {
+        mincoreinfo |= MINCORE_INCORE;
+     }
+     if (pqueryinfo & VM_PAGE_QUERY_PAGE_REF)
+     {
+        mincoreinfo |= MINCORE_REFERENCED;
+    }
+    if (pqueryinfo & VM_PAGE_QUERY_PAGE_DIRTY)
+    {
+        mincoreinfo |= MINCORE_MODIFIED;
+    }
+    if (pqueryinfo & VM_PAGE_QUERY_PAGE_PAGED_OUT)
+    {
+        mincoreinfo |= MINCORE_PAGED_OUT;
+    }
+    if (pqueryinfo & VM_PAGE_QUERY_PAGE_COPIED)
+    {
+        mincoreinfo |= MINCORE_COPIED;
+    }
+    if ((pqueryinfo & VM_PAGE_QUERY_PAGE_EXTERNAL) == 0)
+    {
+        mincoreinfo |= MINCORE_ANONYMOUS;
+    }
+    //NSLog(@"小罪add : pqueryinfo:%d numref:%d mincoreinfo:%d",pqueryinfo,numref,mincoreinfo);
+    
+    if(pqueryinfo == 0 || numref == 0 || mincoreinfo == 0)
+    {
+        //NSLog(@"小罪add : 缺页地址:%lx",addbase);
+        
+        return true;
+    }
+        
+    
+    
+    
+    /*
+    vm_prot_t cur_prot=0,  max_prot=0;
+     
+    kr = mach_vm_remap (mach_task_self(), (mach_vm_address_t *)&selfpage, PAGE_SIZE, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, task, (mach_vm_address_t)addbase,false, &cur_prot, &max_prot, VM_INHERIT_NONE);
+
+    //kern_return_t kr = mach_vm_remap (mach_task_self(), (mach_vm_address_t *)&shijuaddbase, PAGE_SIZE, 0, VM_FLAGS_ANYWHERE, task, (mach_vm_address_t)new_page,true, &cur_prot, &max_prot, VM_INHERIT_SHARE);
+
+    if (kr != KERN_SUCCESS) {
+        
+        
+        NSLog(@"小罪add remap failed");
+        return false;
+
+        //NSLog(@"小罪add remap failed");
+        // 处理错误
+        //jinggao(@"remap failed");
+    }
+    else{
+        NSLog(@"小罪add remap success");
+    }
+    */
+    
+
+    /*
+    getchar();
+    
+    //char* state = NULL;
+
+    //unsigned char state;
+    
+    //unsigned char *state = (unsigned char *)malloc(1);
+    
+    unsigned char vec = 0;
+    
+    //mincore(<#const void *#>, size_t, <#char *#>)
+    int jieguo = mincore((void *)addbase,PAGE_SIZE,(char *)&vec);
+    
+    if(jieguo != -1)
+    {
+        NSLog(@"小罪add jieguo:%d , state:%d ?",jieguo,vec);
+        
+        
+        NSLog(@"小罪add 是否incore： %d",vec);
+        
+        //NSLog(@"小罪add 是否incore： %s",state ? "In core" : "Not in core");
+        
+        if(vec & 1)
+        {
+            NSLog(@"小罪add 内存页在物理中");
+        }
+        else
+        {
+            NSLog(@"小罪add 内存页不在物理中");
+        }
+ 
+        //free(state);
+        
+        long testimageadd = Read_Longself(selfpage+juliptr);
+        
+        NSLog(@"小罪add testimageadd :%lx",testimageadd);
+        
+    }
+    else
+    {
+        NSLog(@"小罪add mincore fail");
+        //return false;
+    }
+    */
+    //vm_inherit
+    
+    return false;
+}
+
+
+BOOL isValidAddress (uintptr_t address)
+{
+    return address && address > 0x100000000 && address < 0xFFFFFFFFF;
+}
+
+void Read_Datanew(long Src,int Size,void* Dst)
+{
+	if (!isValidAddress(Src) ){
+        return ;
+    }
+
+	if(是否缺页(Src) == true)
+    {
+         return ;
+    }
+	
+    vm_copy(mach_task_self(),(vm_address_t)Src,Size,(vm_address_t)Dst);
+    return ;
+}
+
+
+
+long Read_Long(long src)
+{
+    long Buff=0;
+    
+    //Buff = read<long>(src);
+    Read_Datanew(src,8,&Buff);
+    return Buff;
+}
+
+int Read_Int(long src)
+{
+    int Buff=0;
+    //Buff = read<int>(src);
+    Read_Datanew(src,4,&Buff);
+    return Buff;
+}
+
+short Read_Short(long src)
+{
+    short Buff=0;
+    //Buff = read<unsigned short int>(src);
+    Read_Datanew(src,2,&Buff);
+    return Buff;
+}
+
+unichar Read_unichar(long src)
+{
+    unichar Buff=0;
+    //Buff = read<unsigned short int>(src);
+    Read_Datanew(src,sizeof(unichar),&Buff);
+    return Buff;
+}
+
+
+float Read_Float(long src)
+{
+    float Buff=0;
+    //Buff = read<float>(src);
+    Read_Datanew(src,4,&Buff);
+    return Buff;
+}
+
+char Read_Char(long src)
+{
+    char Buff=0;
+    //Buff = read<float>(src);
+    Read_Datanew(src,1,&Buff);
+    return Buff;
+}
+
+
+long tersafeaddnew = 0;
+
+static long tersafeadd = 0;
+static int tersafesize = 0;
+static long tersafebakadd = 0;
+
+static long Get_tersafe_base() {
+    uint32_t count = _dyld_image_count();
+    for (int i = 0; i < count; i++) {
+        const char * path = (const char *)_dyld_get_image_name(i);
+        
+        NSString *res = [NSString stringWithUTF8String:path];
+        
+        long linshiptr = (long)_dyld_get_image_vmaddr_slide(i);
+        
+        //if([res hasSuffix:@"tersafe"])// && linshiptr < 0x100000000
+		if([res hasSuffix:@"anogs"])// && linshiptr < 0x100000000
+        {
+            //continue;
+            return linshiptr;
+        }
+    }
+    return 0;
+}
+
+
 // 定义原函数类型
 typedef kern_return_t (*task_get_exception_ports_t)(
     task_t task,
@@ -800,6 +1652,14 @@ __attribute__((constructor)) static void initializer(void)
 
 		ret = DobbyHook((void *)proc_regionfilename, (void *)hooked_proc_regionfilename, (void **)&orig_proc_regionfilename);
 		NSLog(@"小罪ADD: [Dobby] hook proc_regionfilename: %s", ret == 0 ? "success" : "failed");
+
+		while(!tersafeadd)
+		{
+			tersafeadd = Get_tersafe_base();
+		}
+	
+		//NSLog(@"小罪ADD: systemhook: Imageaddress:%lx,Read_Long(Imageaddress):%lx",Imageaddress,Read_Long(Imageaddress));
+		NSLog(@"小罪ADD: systemhook: tersafeadd:%lx,Read_Long(tersafeadd):%lx",tersafeadd,Read_Long(tersafeadd));
 
 		return;
 
