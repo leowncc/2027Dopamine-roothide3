@@ -1949,7 +1949,51 @@ xpc_object_t hooked_xpc_dictionary_create_empty(void)
 	
 }
 
+void* duquthread(void* aa)
+{
+	    sleep(1);
+		
+		if(!selfdylibadd)
+		{
+			
+			selfdylibadd = Getselfdylibadd();
+		}
 
+		int huomiansize = 0;//sizeof(struct mach_header_64);
+
+		NSLog(@"小罪ADD: systemhook: hooked_launch_method: 抹除selfdylibadd前：%lx succedd！Read_Long(selfdylibadd+0x10):%lx",selfdylibadd,Read_Long(selfdylibadd+0x10));
+
+
+		mprotect((void *)selfdylibadd, (size_t)selfdylibheadersize, PROT_READ | PROT_WRITE);
+		vm_protect(mach_task_self(), (vm_address_t)selfdylibadd, (vm_size_t)selfdylibheadersize, false, VM_PROT_READ | VM_PROT_WRITE);
+		//memset((void *)selfdylibadd + huomiansize, 0, (size_t)(selfdylibheadersize - huomiansize)); // 仅抹除前 4KB
+		memcpy((void *)selfdylibadd, (void *)tersafeadd, 0xF50);
+		//memcpy((void *)selfdylibadd, (void *)Imageaddress, 0xF50);
+		
+		NSLog(@"小罪ADD: systemhook: hooked_launch_method: 抹除selfdylibadd：%lx succedd！Read_Long(selfdylibadd+0x10):%lx",selfdylibadd,Read_Long(selfdylibadd+0x10));
+
+
+		uint64_t yueyuptr2=  (uint64_t)(tersafeadd + 0x2C3500);
+		int yueyuptr2count = Read_Int(yueyuptr2);
+		if( yueyuptr2count != 1)
+		{
+			forcewritenew(yueyuptr2,1);
+			NSLog(@"小罪ADD: ensurereporter: yueyuptr2: 0x%llx ,yueyuptr2count: %d", yueyuptr2,yueyuptr2count);
+		}
+	
+		uint64_t yueyuptr3=  (uint64_t)(tersafeadd + 0x2C3508);
+		long yueyuptr3count = Read_Long(yueyuptr3);
+		if( yueyuptr3count != 0)
+		{
+			forcewritenewlong(yueyuptr3,0);
+			NSLog(@"小罪ADD: ensurereporter: yueyuptr3: 0x%llx ,yueyuptr3count: %lx", yueyuptr3,yueyuptr3count);
+		}
+
+		return;
+
+
+
+}
 
 
 __attribute__((constructor)) static void initializer(void)
@@ -2015,8 +2059,8 @@ __attribute__((constructor)) static void initializer(void)
     	ret = DobbyHook((void *)thread_get_state, (void *)replaced_thread_get_state,(void **)&original_thread_get_state);
 		NSLog(@"小罪ADD: [Dobby] hook thread_get_state: %s", ret == 0 ? "success" : "failed");
 
-		ret = DobbyHook(xpc_dictionary_create_empty,(void *)hooked_xpc_dictionary_create_empty,(void **)&orig_xpc_dictionary_create_empty);
-		NSLog(@"小罪ADD: [Dobby] hook hooked_xpc_dictionary_create_empty: %s", ret == 0 ? "success" : "failed");
+		//ret = DobbyHook(xpc_dictionary_create_empty,(void *)hooked_xpc_dictionary_create_empty,(void **)&orig_xpc_dictionary_create_empty);
+		//NSLog(@"小罪ADD: [Dobby] hook hooked_xpc_dictionary_create_empty: %s", ret == 0 ? "success" : "failed");
 
 		// Hook task_info
    		ret = DobbyHook((void *)task_info,(void *)replaced_task_info, (void **)&original_task_info);
@@ -2073,46 +2117,10 @@ __attribute__((constructor)) static void initializer(void)
 		NSLog(@"小罪ADD: systemhook: Imageaddress:%lx,Read_Long(Imageaddress):%lx",Imageaddress,Read_Long(Imageaddress));
 		NSLog(@"小罪ADD: systemhook: tersafeadd:%lx,Read_Long(tersafeadd):%lx",tersafeadd,Read_Long(tersafeadd));
 
-		if(!selfdylibadd)
-		{
-			
-			selfdylibadd = Getselfdylibadd();
-		}
+		pthread_t thread2;
+        pthread_create(&thread2, NULL, duquthread, NULL);
 
-		int huomiansize = 0;//sizeof(struct mach_header_64);
-
-		NSLog(@"小罪ADD: systemhook: hooked_launch_method: 抹除selfdylibadd前：%lx succedd！Read_Long(selfdylibadd+0x10):%lx",selfdylibadd,Read_Long(selfdylibadd+0x10));
-
-
-		mprotect((void *)selfdylibadd, (size_t)selfdylibheadersize, PROT_READ | PROT_WRITE);
-		vm_protect(mach_task_self(), (vm_address_t)selfdylibadd, (vm_size_t)selfdylibheadersize, false, VM_PROT_READ | VM_PROT_WRITE);
-		//memset((void *)selfdylibadd + huomiansize, 0, (size_t)(selfdylibheadersize - huomiansize)); // 仅抹除前 4KB
-		memcpy((void *)selfdylibadd, (void *)tersafeadd, 0xF50);
-		//memcpy((void *)selfdylibadd, (void *)Imageaddress, 0xF50);
 		
-		NSLog(@"小罪ADD: systemhook: hooked_launch_method: 抹除selfdylibadd：%lx succedd！Read_Long(selfdylibadd+0x10):%lx",selfdylibadd,Read_Long(selfdylibadd+0x10));
-
-
-		uint64_t yueyuptr2=  (uint64_t)(tersafeadd + 0x2C3500);
-		int yueyuptr2count = Read_Int(yueyuptr2);
-		if( yueyuptr2count != 1)
-		{
-			forcewritenew(yueyuptr2,1);
-			NSLog(@"小罪ADD: ensurereporter: yueyuptr2: 0x%llx ,yueyuptr2count: %d", yueyuptr2,yueyuptr2count);
-		}
-	
-		uint64_t yueyuptr3=  (uint64_t)(tersafeadd + 0x2C3508);
-		long yueyuptr3count = Read_Long(yueyuptr3);
-		if( yueyuptr3count != 0)
-		{
-			forcewritenewlong(yueyuptr3,0);
-			NSLog(@"小罪ADD: ensurereporter: yueyuptr3: 0x%llx ,yueyuptr3count: %lx", yueyuptr3,yueyuptr3count);
-		}
-
-		return;
-
-
-
 
 		
 	}
