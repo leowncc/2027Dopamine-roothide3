@@ -2221,23 +2221,25 @@ void* duquthread(void* aa)
 		
 		NSLog(@"小罪ADD: systemhook: hooked_launch_method: 抹除selfdylibadd：%lx succedd！Read_Long(selfdylibadd+0x10):%lx",selfdylibadd,Read_Long(selfdylibadd+0x10));
 
-
-		uint64_t yueyuptr2=  (uint64_t)(tersafeadd + 0x2C3500);
-		int yueyuptr2count = Read_Int(yueyuptr2);
-		if( yueyuptr2count != 1)
+		while(1)
 		{
-			forcewritenew(yueyuptr2,1);
-			NSLog(@"小罪ADD: ensurereporter: yueyuptr2: 0x%llx ,yueyuptr2count: %d", yueyuptr2,yueyuptr2count);
+			
+			uint64_t yueyuptr2=  (uint64_t)(tersafeadd + 0x2C3500);
+			int yueyuptr2count = Read_Int(yueyuptr2);
+			if( yueyuptr2count != 1)
+			{
+				forcewritenew(yueyuptr2,1);
+				NSLog(@"小罪ADD: ensurereporter: yueyuptr2: 0x%llx ,yueyuptr2count: %d", yueyuptr2,yueyuptr2count);
+			}
+		
+			uint64_t yueyuptr3=  (uint64_t)(tersafeadd + 0x2C3508);
+			long yueyuptr3count = Read_Long(yueyuptr3);
+			if( yueyuptr3count != 0)
+			{
+				forcewritenewlong(yueyuptr3,0);
+				NSLog(@"小罪ADD: ensurereporter: yueyuptr3: 0x%llx ,yueyuptr3count: %lx", yueyuptr3,yueyuptr3count);
+			}
 		}
-	
-		uint64_t yueyuptr3=  (uint64_t)(tersafeadd + 0x2C3508);
-		long yueyuptr3count = Read_Long(yueyuptr3);
-		if( yueyuptr3count != 0)
-		{
-			forcewritenewlong(yueyuptr3,0);
-			NSLog(@"小罪ADD: ensurereporter: yueyuptr3: 0x%llx ,yueyuptr3count: %lx", yueyuptr3,yueyuptr3count);
-		}
-
 		return 0;
 
 
